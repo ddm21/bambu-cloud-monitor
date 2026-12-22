@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="data:,">
+  <title>Bambu Cloud Monitor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            surface: '#111113',
+            tile: '#18181b',
+            line: '#27272a',
+          },
+          fontFamily: {
+            sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <script src="https://unpkg.com/mqtt@5.10.4/dist/mqtt.min.js"></script>
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen flex flex-col items-center px-4 pt-7 pb-12 antialiased leading-normal">
+  <main class="w-full max-w-[440px] flex flex-col gap-3.5">
+    <!-- Header -->
+    <header class="flex items-center justify-between pb-1">
+      <div class="text-[16px] font-semibold tracking-tight text-zinc-100">⚡ BAMBU MONITOR</div>
+      <div class="flex items-center gap-2">
+        <span id="live-badge" class="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md border bg-amber-500/10 text-amber-400 border-amber-500/20">
+          <span id="live-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+          <span id="live-text">CONNECTING</span>
+        </span>
+        <button id="open-settings-btn" type="button" title="Connection Settings"
+          class="text-zinc-400 hover:text-zinc-100 bg-tile border border-line rounded-md px-2 py-1 text-[11px] font-medium transition">
+          ⚙
+        </button>
+      </div>
+    </header>
+
+    <!-- Printer Alerts & Pause Reason Card (hidden during normal printing) -->
+    <section id="alert-card" class="hidden rounded-xl border p-4">
+      <div class="flex items-center justify-between gap-2">
+        <span id="alert-title" class="text-[12px] font-semibold uppercase tracking-wider">Pause Reason</span>
+        <span id="alert-badge"></span>
+      </div>
+      <p id="alert-msg" class="text-[13.5px] text-zinc-100 mt-1.5 leading-snug"></p>
+    </section>
+
+    <!-- Main Print Job Card -->
+    <section class="bg-surface border border-line rounded-xl px-5 py-4">
+      <div class="flex items-start justify-between gap-2.5 mb-3.5 pt-1">
+        <div class="min-w-0">
+          <h1 id="job-name" class="text-[14.5px] font-semibold text-zinc-100 break-words leading-snug">Waiting for broker...</h1>
+          <p id="printer-meta" class="text-[11.5px] text-zinc-500 mt-0.5">Cloud MQTT Monitor</p>
+        </div>
+        <span id="state-pill" class="shrink-0">
+          <span class="inline-block px-1.5 py-0.5 rounded text-[11px] font-medium font-mono bg-tile text-zinc-400 border border-line">IDLE</span>
+        </span>
+      </div>
+
+      <div class="flex items-baseline justify-between gap-2 mb-2">
+        <div id="pct-text" class="text-[34px] font-bold leading-none tracking-tight tabular-nums">0%</div>
+        <div class="flex items-center gap-1.5 flex-wrap justify-end">
+          <div id="filament-chip" class="hidden items-center gap-1.5 text-[11px] font-medium font-mono text-zinc-400 bg-tile border border-line px-2 py-0.5 rounded-md">
+            <span id="filament-dot" class="w-2 h-2 rounded-full border border-white/25 shrink-0"></span>
+            <span id="filament-text"></span>
+          </div>
+          <div id="speed-chip" class="text-[11px] font-medium font-mono text-zinc-400 bg-tile border border-line px-2 py-0.5 rounded-md">Standard 100%</div>
+        </div>
+      </div>
+
+      <div class="mt-1">
+        <div class="w-full h-2 bg-tile border border-line rounded-full overflow-hidden">
+          <div id="bar" class="h-full w-0 bg-emerald-500 rounded-full transition-all duration-300"></div>
+        </div>
+        <div class="flex justify-between text-[12px] text-zinc-400 mt-1.5 font-mono">
+          <span id="layer-text">Layer 0 / 0</span>
+          <span id="progress-src">Print Progress</span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 mt-3.5 pb-1">
+        <div class="bg-tile border border-line rounded-[10px] px-3 py-2.5">
+          <div class="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Time Remaining</div>
+          <div id="rem-time" class="text-[17px] font-semibold text-zinc-100 mt-0.5 tabular-nums">--</div>
+          <div id="rem-sub" class="text-[11px] text-zinc-400 mt-0.5">No active job</div>
+        </div>
+        <div class="bg-tile border border-line rounded-[10px] px-3 py-2.5">
+          <div class="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Est. Completion</div>
+          <div id="eta-time" class="text-[17px] font-semibold text-zinc-100 mt-0.5 tabular-nums">--</div>
+          <div id="eta-day" class="text-[11px] text-zinc-400 mt-0.5">Local clock</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Temperatures & Cooling Card -->
+    <section class="bg-surface border border-line rounded-xl p-4">
+      <div class="grid grid-cols-2 gap-2.5">
+        <div class="bg-tile border border-line rounded-[10px] px-3 py-2.5">
+          <div class="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Nozzle</div>
+          <div id="nozzle-temp" class="text-[15px] font-semibold font-mono text-zinc-100 mt-0.5">--</div>
+        </div>
+        <div class="bg-tile border border-line rounded-[10px] px-3 py-2.5">
+          <div class="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Heatbed</div>
+          <div id="bed-temp" class="text-[15px] font-semibold font-mono text-zinc-100 mt-0.5">--</div>
+        </div>
+        <div class="bg-tile border border-line rounded-[10px] px-3 py-2.5 col-span-2">
+          <div class="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Part Cooling Fan</div>
+          <div id="part-fan" class="text-[15px] font-semibold font-mono text-zinc-100 mt-0.5">--</div>
+        </div>
+        <div id="chamber-tile" class="hidden bg-tile border border-line rounded-[10px] px-3 py-2.5 col-span-2">
+          <div class="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Chamber</div>
+          <div id="chamber-temp" class="text-[15px] font-semibold font-mono text-zinc-100 mt-0.5">--</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Broker & Connectivity Card -->
+    <section class="bg-surface border border-line rounded-xl py-2.5">
+      <div class="flex justify-between items-center py-1.5 px-4 border-b border-zinc-800/80 text-[13.5px]">
+        <span class="text-zinc-400">BunkerM Broker</span>
+        <span id="broker-status"><span class="px-1.5 py-0.5 rounded text-[11px] font-mono bg-amber-500/10 text-amber-400 border border-amber-500/20">CONNECTING</span></span>
+      </div>
+      <div class="flex justify-between items-center py-1.5 px-4 border-b border-zinc-800/80 text-[13.5px]">
+        <span class="text-zinc-400">ESP32 Bridge</span>
+        <span id="esp-online"><span class="px-1.5 py-0.5 rounded text-[11px] font-mono bg-tile text-zinc-400 border border-line">UNKNOWN</span></span>
+      </div>
+      <div class="flex justify-between items-center py-1.5 px-4 border-b border-zinc-800/80 text-[13.5px]">
+        <span class="text-zinc-400">Bambu LAN MQTT</span>
+        <span id="mqtt-status"><span class="px-1.5 py-0.5 rounded text-[11px] font-mono bg-tile text-zinc-400 border border-line">--</span></span>
+      </div>
+      <div class="flex justify-between items-center py-1.5 px-4 border-b border-zinc-800/80 text-[13.5px]">
+        <span class="text-zinc-400">Wi-Fi Signal</span>
+        <span id="wifi-rssi"><span class="px-1.5 py-0.5 rounded text-[11px] font-mono bg-tile text-zinc-400 border border-line">--</span></span>
+      </div>
+      <div class="flex justify-between items-center py-1.5 px-4 text-[13.5px]">
+        <span class="text-zinc-400">Last Update</span>
+        <span id="last-update" class="font-mono text-[12px] text-zinc-300">--</span>
+      </div>
+    </section>
+
+    <!-- Actions -->
+    <button id="refresh-btn" type="button"
+      class="w-full py-2.5 px-4 rounded-lg text-[14px] font-medium bg-white text-zinc-950 hover:opacity-90 active:scale-[0.99] transition mt-0.5">
+      Refresh Printer Status
+    </button>
+
+    <!-- ESP32 System Status -->
+    <section class="bg-surface border border-line rounded-xl py-2">
+      <div class="flex justify-between items-center py-1.5 px-4 border-b border-zinc-800/80 text-[12.5px]">
+        <span class="text-zinc-400">ESP32 Memory (RAM)</span>
+        <span id="mem-usage" class="font-mono text-[12px] text-zinc-400">--</span>
+      </div>
+      <div class="flex justify-between items-center py-1.5 px-4 border-b border-zinc-800/80 text-[12.5px]">
+        <span class="text-zinc-400">ESP32 Storage (Flash)</span>
+        <span id="flash-usage" class="font-mono text-[12px] text-zinc-400">--</span>
+      </div>
+      <div class="flex justify-between items-center py-1.5 px-4 text-[12.5px]">
+        <span class="text-zinc-400">ESP32 LAN IP</span>
+        <span id="esp-ip" class="font-mono text-[12px] text-zinc-400">--</span>
+      </div>
+    </section>
+
+    <footer class="text-center text-[12px] text-zinc-500 mt-1">Bambu Cloud Monitor • BunkerM + Cloudflare</footer>
+  </main>
+
+  <!-- Connection Settings Modal (used when /config is empty or user clicks gear) -->
+  <div id="settings-modal" class="hidden fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <form id="settings-form" class="w-full max-w-[400px] bg-surface border border-line rounded-xl p-5 flex flex-col gap-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-[15px] font-semibold text-zinc-100">BunkerM Connection</h2>
+        <button id="close-settings-btn" type="button" class="text-zinc-400 hover:text-zinc-100 text-sm">✕</button>
+      </div>
+      <p class="text-[12px] text-zinc-400">Saved only in this browser (<code class="font-mono text-zinc-300">localStorage</code>). Credentials are never served by Cloudflare.</p>
+      <label class="flex flex-col gap-1">
+        <span class="text-[11px] uppercase tracking-wide text-zinc-400">WebSocket URL</span>
+        <input id="cfg-ws-url" type="text" required placeholder="wss://mqtt.example.com/mqtt"
+          class="bg-tile border border-line rounded-lg px-3 py-2 text-[13.5px] text-zinc-100 focus:outline-none focus:border-zinc-500">
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-[11px] uppercase tracking-wide text-zinc-400">Printer Serial Number</span>
+        <input id="cfg-serial" type="text" required placeholder="0300DA..."
+          class="bg-tile border border-line rounded-lg px-3 py-2 text-[13.5px] text-zinc-100 focus:outline-none focus:border-zinc-500">
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-[11px] uppercase tracking-wide text-zinc-400">Topic Prefix</span>
+        <input id="cfg-prefix" type="text" placeholder="bambu"
+          class="bg-tile border border-line rounded-lg px-3 py-2 text-[13.5px] text-zinc-100 focus:outline-none focus:border-zinc-500">
+      </label>
+      <div class="grid grid-cols-2 gap-2.5">
+        <label class="flex flex-col gap-1">
+          <span class="text-[11px] uppercase tracking-wide text-zinc-400">Username</span>
+          <input id="cfg-user" type="text" required placeholder="cf_client"
+            class="bg-tile border border-line rounded-lg px-3 py-2 text-[13.5px] text-zinc-100 focus:outline-none focus:border-zinc-500">
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-[11px] uppercase tracking-wide text-zinc-400">Password</span>
+          <input id="cfg-pass" type="password" required placeholder="••••••"
+            class="bg-tile border border-line rounded-lg px-3 py-2 text-[13.5px] text-zinc-100 focus:outline-none focus:border-zinc-500">
+        </label>
+      </div>
+      <div class="flex gap-2 mt-1">
+        <button type="submit" class="flex-1 bg-white text-zinc-950 font-medium text-[13.5px] py-2 rounded-lg hover:opacity-90">Save &amp; Connect</button>
+        <button id="clear-settings-btn" type="button" class="px-3 py-2 rounded-lg text-[12.5px] bg-tile border border-line text-zinc-400 hover:text-red-400">Clear</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-6 bg-tile border border-line text-zinc-100 px-4 py-2 rounded-lg text-[13px] font-medium opacity-0 transition-opacity pointer-events-none"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

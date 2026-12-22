@@ -1,0 +1,12 @@
+{
+  "name": "bambu-cloud-monitor",
+  "version": "1.0.0",
+  "description": "Cloudflare-hosted HTML/JS/Tailwind CSS dashboard for Bambu Lab printers via BunkerM MQTT WebSockets",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types"
+  }
+}

@@ -1,0 +1,13 @@
+# Local environment & generated secrets
+.env
+.dev.vars
+firmware/bambu_mqtt_bridge/secrets.h
+
+# Build artifacts
+firmware/**/build/
+web/.wrangler/
+web/node_modules/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
